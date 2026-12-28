@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -28,8 +28,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^^)" = "$BASE_SHA"
-          candidate_sha="$(git rev-parse HEAD^)"
+          test "$(git rev-parse HEAD^)" = 7c08e73a9effa00ffd7a97d017dcf464000c195d
+          test "$(git rev-parse HEAD^^^)" = "$BASE_SHA"
+          candidate_sha="$(git rev-parse HEAD^^)"
+          test "$candidate_sha" = 960b438216e4fe194a22f883f98578d951e8c24f
           git worktree add --detach "$RUNNER_TEMP/pw-base" "$BASE_SHA"
           git worktree add --detach "$RUNNER_TEMP/pw-candidate" "$candidate_sha"
           test "$(git -C "$RUNNER_TEMP/pw-base" rev-parse HEAD)" = "$BASE_SHA"
@@ -58,5 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run ttest -- reporter-json.spec.ts --workers=2
+          npx playwright install --with-deps
           npm run flint
           git diff --exit-code
+          test -z "$(git status --porcelain)"
