@@ -15,11 +15,11 @@ jobs:
     env:
       GIT_NO_LAZY_FETCH: '1'
       BASE_SHA: 854ed017757ddb4c8f064fbc8360e1f6e2c8921e
-      CANDIDATE_BLOB: 694d441714d657949fe961a0828419c61e2a2dd2
+      CANDIDATE_BLOB: 49713210430084e033805b3032e3da9e44d45d9f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD^)" = "bcd84c87b7f1d2e0e1404872957ec419dd098798"
+          test "$(git rev-parse HEAD^^)" = "$BASE_SHA"
           git worktree add --detach "$RUNNER_TEMP/pw-base" "$BASE_SHA"
           git worktree add --detach "$RUNNER_TEMP/pw-candidate" "$BASE_SHA"
           candidate="$RUNNER_TEMP/pw-candidate"
@@ -51,6 +52,24 @@ jobs:
           done
           cmp "$RUNNER_TEMP/pw-base/packages/playwright-core/browsers.json" "$candidate/packages/playwright-core/browsers.json"
           printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/pw-browser-cache" >> "$GITHUB_ENV"
+      - name: Smoke the emitted test command before timing
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/pw-cli-smoke"
+          mkdir "$fixture"
+          printf 'module.exports = { testDir: "." };\n' > "$fixture/playwright.config.cjs"
+          cat > "$fixture/discovery.spec.js" <<'JS'
+          const { test } = require(process.env.PW_SMOKE_TEST_MODULE);
+          test('deferred CLI action', () => {});
+          JS
+          for checkout in "$RUNNER_TEMP/pw-base" "$RUNNER_TEMP/pw-candidate"; do
+            listing="$fixture/$(basename "$checkout").list"
+            PW_SMOKE_TEST_MODULE="$checkout/packages/playwright/test.js" \
+              PLAYWRIGHT_TRANSFORM_CACHE_DIR="$fixture/cache" FORCE_COLOR=0 \
+              node "$checkout/packages/playwright/cli.js" test --config="$fixture/playwright.config.cjs" --list > "$listing"
+            grep -Fx 'Total: 1 test in 1 file' "$listing"
+          done
+          cmp "$fixture/pw-base.list" "$fixture/pw-candidate.list"
       - name: Prepare pinned browser cache outside timing
         working-directory: ${{ runner.temp }}/pw-candidate
         run: npx playwright install --with-deps
@@ -62,9 +81,9 @@ jobs:
         working-directory: ${{ runner.temp }}/pw-candidate
         run: |
           set -euo pipefail
-          npm run ttest -- cache.spec.ts list-mode.spec.ts test-server.spec.ts --workers=2 --reporter=line
-          npm run ttest -- reporter-blob.spec.ts reporter-html.spec.ts --grep 'should call methods in right order|show-report \.zip support' --workers=2 --reporter=line
-          npm run test-mcp -- init-agents.spec.ts test-list.spec.ts --project=chromium --workers=2 --reporter=line
+          npm run ttest -- cache.spec.ts list-mode.spec.ts test-server.spec.ts --workers=2 --reporter=line --max-failures=1
+          npm run ttest -- reporter-blob.spec.ts reporter-html.spec.ts --grep 'should call methods in right order|show-report \.zip support' --workers=2 --reporter=line --max-failures=1
+          npm run test-mcp -- init-agents.spec.ts test-list.spec.ts --project=chromium --workers=2 --reporter=line --max-failures=1
       - name: Lint and verify generated files
         working-directory: ${{ runner.temp }}/pw-candidate
         run: |
