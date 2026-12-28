@@ -1,0 +1,68 @@
+name: Playwright pinned-browser doc checks
+
+on:
+  push:
+    branches: [perf-test-list-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-docs:
+    if: github.repository == 'vincentkoc/playwright'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GIT_NO_LAZY_FETCH: '1'
+      TEST_LIST_SHA: 6b798096bf041dede1f860643fabe0f3db6495ba
+      JSON_REPORT_SHA: 960b438216e4fe194a22f883f98578d951e8c24f
+      TEST_LIST_PROOF_SHA: 224f8e3bd07b1e212a354076a8c0e38965d88a87
+      JSON_REPORT_PROOF_SHA: 7c08e73a9effa00ffd7a97d017dcf464000c195d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build the two pinned candidates
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$TEST_LIST_PROOF_SHA"
+          test "$(git rev-parse HEAD^^)" = "$TEST_LIST_SHA"
+          case "$(git remote get-url origin)" in
+            https://github.com/vincentkoc/playwright|https://github.com/vincentkoc/playwright.git) ;;
+            *) echo "Unexpected fork fetch URL"; exit 1 ;;
+          esac
+          git fetch --no-tags --depth=2 --no-recurse-submodules origin refs/heads/perf-json-report-proof
+          test "$(git rev-parse FETCH_HEAD)" = "$JSON_REPORT_PROOF_SHA"
+          test "$(git rev-parse FETCH_HEAD^)" = "$JSON_REPORT_SHA"
+          git worktree add --detach "$RUNNER_TEMP/pw-test-list" "$TEST_LIST_SHA"
+          git worktree add --detach "$RUNNER_TEMP/pw-json-report" "$JSON_REPORT_SHA"
+          for checkout in "$RUNNER_TEMP/pw-test-list" "$RUNNER_TEMP/pw-json-report"; do
+            (
+              cd "$checkout"
+              printf 'Building %s\n' "$(git rev-parse HEAD)"
+              npm ci
+              npm run build
+            )
+          done
+          cmp "$RUNNER_TEMP/pw-test-list/packages/playwright-core/browsers.json" "$RUNNER_TEMP/pw-json-report/packages/playwright-core/browsers.json"
+      - name: Install pinned browsers and dependencies
+        working-directory: ${{ runner.temp }}/pw-test-list
+        run: npx playwright install --with-deps
+      - name: Run doc lint and verify generated files
+        run: |
+          set -euo pipefail
+          for checkout in "$RUNNER_TEMP/pw-test-list" "$RUNNER_TEMP/pw-json-report"; do
+            (
+              cd "$checkout"
+              npm run doc
+              git diff --exit-code
+              test -z "$(git status --porcelain)"
+              printf 'Doc lint and clean generated tree verified at %s\n' "$(git rev-parse HEAD)"
+            )
+          done
